@@ -22,7 +22,7 @@
     "events": []
   },
   "language": "es",
-  "default_provider": "claude",
+  "default_provider": "opencode",
   "models": {
     "intake": "fable",
     "spec-writer": {
