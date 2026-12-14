@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   CalendarDays,
   Clock,
+  Dumbbell,
   HeartPulse,
   Pencil,
   StickyNote,
@@ -26,10 +27,12 @@ import {
   buttonClass,
 } from '@/components/ui';
 import { formatDateHuman, formatDurationHuman } from '@/domain/dates';
+import { MUSCLE_GROUPS } from '@/domain/constants';
+import { aggregateMuscleSets, type MuscleSetEntry } from '@/domain/effective-sets';
 import { formatVolume } from '@/domain/units';
 import { heartRateSummary } from '@/domain/heart-rate';
-import { formatRecordValue, formatSetValues, percentText } from '@/lib/display';
-import { recordLabels } from '@/i18n/es';
+import { formatRecordValue, formatSetValues, muscleSetsText, percentText } from '@/lib/display';
+import { muscleLabels, recordLabels } from '@/i18n/es';
 import { cn } from '@/lib/cn';
 
 export function SessionDetailPage() {
@@ -62,6 +65,27 @@ export function SessionDetailPage() {
   const week =
     mesocycle && session.weekIndex != null ? mesocycle.weeks[session.weekIndex] : undefined;
   const hr = heartRateSummary(session.avgHeartRate, settings);
+
+  const exerciseSnapshots = new Map(
+    bundle.exercises.map((exercise) => [exercise.id, exercise.exerciseSnapshot]),
+  );
+  const muscleEntries: MuscleSetEntry[] = bundle.sets
+    .filter((set) => set.sessionId === session.id)
+    .flatMap((set) => {
+      const snapshot = exerciseSnapshots.get(set.sessionExerciseId);
+      return snapshot ? [{ set, snapshot }] : [];
+    });
+  const muscleTotals = aggregateMuscleSets(
+    muscleEntries,
+    settings.effectiveSetMaxRir,
+    settings.secondaryMuscleWeight,
+  );
+  const muscleRows = MUSCLE_GROUPS.map((muscle) => ({
+    muscle,
+    value: muscleTotals[muscle],
+  }))
+    .filter((row) => row.value > 0)
+    .sort((a, b) => b.value - a.value);
 
   const remove = async () => {
     setBusy(true);
@@ -129,6 +153,30 @@ export function SessionDetailPage() {
         <Stat label="Volumen" value={formatVolume(summary.volumeKg, settings.units)} hint="kg × reps" />
         <Stat label="Series" value={summary.sets} hint={`${summary.reps} reps`} />
       </div>
+
+      {muscleRows.length > 0 && (
+        <Card className="mt-3">
+          <div className="mb-2 flex items-center gap-2">
+            <Dumbbell className="h-4 w-4 text-accent" />
+            <p className="text-sm font-bold">Series efectivas por grupo</p>
+          </div>
+          <ul className="divide-y divide-border">
+            {muscleRows.map((row) => (
+              <li key={row.muscle} className="flex items-center justify-between gap-2 py-2 text-xs">
+                <span className="min-w-0 truncate font-medium">{muscleLabels[row.muscle]}</span>
+                <span className="shrink-0 tabular font-semibold text-muted">
+                  {muscleSetsText(row.value)}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-[11px] leading-relaxed text-muted">
+            Una serie efectiva es una serie completada que no es calentamiento y que queda dentro
+            del umbral de RIR configurado ({settings.effectiveSetMaxRir}). Los músculos secundarios
+            suman {Math.round(settings.secondaryMuscleWeight * 100)} % de serie.
+          </p>
+        </Card>
+      )}
 
       {(session.avgHeartRate != null || session.maxHeartRate != null) && (
         <Card className="mt-3">
