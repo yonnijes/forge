@@ -254,6 +254,7 @@ export const settingsSchema = z.object({
   backupReminderDays: z.number().optional(),
   streakThresholdPct: z.number().optional(),
   useRirForE1rm: z.boolean().optional(),
+  llmProvider: z.enum(['chatgpt', 'claude', 'gemini']).optional(),
   seedVersion: z.number().optional(),
 });
 

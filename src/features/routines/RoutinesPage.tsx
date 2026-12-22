@@ -11,6 +11,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -22,10 +23,15 @@ import {
   routineToTemplate,
   setRoutineArchived,
 } from '@/data/repositories/routines';
-import { getExercise } from '@/data/repositories/exercises';
+import { getExercise, getExercisesByIds } from '@/data/repositories/exercises';
 import { getActiveSession, startSession } from '@/data/repositories/sessions';
 import { getActiveMesocycle } from '@/data/repositories/mesocycles';
+import { listBodyMetrics } from '@/data/repositories/bodyMetrics';
 import { getSettings } from '@/data/db';
+import { getMesocycleWeek } from '@/domain/mesocycle';
+import { AnalyzeWithAiSheet } from '@/components/AnalyzeWithAiSheet';
+import { buildRoutineDigest, personalContextFrom } from '@/lib/llm/digests';
+import { buildRoutinePrompt } from '@/lib/llm/prompts';
 import { routineTemplateSchema } from '@/data/backup/schema';
 import { downloadBlob, shareOrDownload } from '@/data/backup/export';
 import { useToast } from '@/components/Toast';
@@ -51,6 +57,7 @@ export function RoutinesPage() {
   const [menuFor, setMenuFor] = useState<Routine | null>(null);
   const [deleteFor, setDeleteFor] = useState<Routine | null>(null);
   const [busy, setBusy] = useState(false);
+  const [analysis, setAnalysis] = useState<{ title: string; prompt: string } | null>(null);
 
   const data = useLiveQuery(async () => {
     const [routines, active, settings, mesocycle] = await Promise.all([
@@ -127,6 +134,66 @@ export function RoutinesPage() {
   }
 
   const { routines, active } = data;
+
+  const analyzeRoutine = async (routine: Routine) => {
+    setMenuFor(null);
+    try {
+      const [exerciseMap, metrics] = await Promise.all([
+        getExercisesByIds(routine.items.map((item) => item.exerciseId)),
+        listBodyMetrics(),
+      ]);
+      const items = [...routine.items]
+        .sort((a, b) => a.order - b.order)
+        .map((item) => {
+          const exercise = exerciseMap.get(item.exerciseId);
+          return {
+            order: item.order,
+            exerciseName: exercise?.name ?? 'Ejercicio',
+            primaryMuscles: exercise?.primaryMuscles ?? [],
+            secondaryMuscles: exercise?.secondaryMuscles ?? [],
+            movementPattern: exercise?.movementPattern,
+            trackingType: exercise?.trackingType,
+            sets: item.sets,
+            repsMin: item.repsMin,
+            repsMax: item.repsMax,
+            targetWeightKg: item.targetWeightKg,
+            targetRir: item.targetRir,
+            restSeconds: item.restSeconds,
+            targetDurationSeconds: item.targetDurationSeconds,
+            progressionRule: item.progressionRule,
+            supersetGroup: item.supersetGroup,
+            notes: item.notes,
+          };
+        });
+      const currentWeek = data.mesocycle ? getMesocycleWeek(data.mesocycle, new Date()) : null;
+      const digest = buildRoutineDigest({
+        routine: {
+          name: routine.name,
+          description: routine.description,
+          weekdays: routine.weekdays,
+        },
+        items,
+        mesocycle: data.mesocycle
+          ? {
+              name: data.mesocycle.name,
+              currentWeek: currentWeek
+                ? {
+                    index: currentWeek.index,
+                    totalWeeks: data.mesocycle.weeks.length,
+                    type: currentWeek.type,
+                  }
+                : undefined,
+            }
+          : undefined,
+        volumeTargets: data.mesocycle?.volumeTargets,
+        secondaryMuscleWeight: data.settings.secondaryMuscleWeight,
+        personal: personalContextFrom(data.settings, metrics),
+      });
+      setAnalysis({ title: routine.name, prompt: buildRoutinePrompt(digest) });
+    } catch {
+      toast.show('No se pudo preparar el análisis de la rutina.', { tone: 'danger' });
+    }
+  };
 
   return (
     <div>
@@ -276,6 +343,11 @@ export function RoutinesPage() {
         {menuFor && (
           <div className="space-y-1 pb-2">
             <MenuItem icon={<Pencil className="h-4 w-4" />} label="Editar" onClick={() => navigate(`/routines/${menuFor.id}/edit`)} />
+            <MenuItem
+              icon={<Sparkles className="h-4 w-4 text-accent" />}
+              label="Analizar con IA"
+              onClick={() => void analyzeRoutine(menuFor)}
+            />
             <MenuItem icon={<Copy className="h-4 w-4" />} label="Duplicar" onClick={() => void duplicate(menuFor)} />
             <MenuItem
               icon={<FileJson className="h-4 w-4" />}
@@ -311,6 +383,13 @@ export function RoutinesPage() {
           </div>
         )}
       </Sheet>
+
+      <AnalyzeWithAiSheet
+        open={Boolean(analysis)}
+        onClose={() => setAnalysis(null)}
+        title={analysis ? `Analizar rutina: ${analysis.title}` : 'Analizar rutina con IA'}
+        prompt={analysis?.prompt ?? ''}
+      />
 
       <ConfirmDialog
         open={Boolean(deleteFor)}

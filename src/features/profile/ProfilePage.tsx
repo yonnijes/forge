@@ -25,6 +25,7 @@ import { GOALS, THEMES } from '@/domain/constants';
 import { daysBetweenLocal, relativeDayLabel } from '@/domain/dates';
 import { goalLabels } from '@/i18n/es';
 import { useSettings } from '@/app/SettingsProvider';
+import { LLM_PROVIDERS, LLM_PROVIDER_INFO, resolveLlmProvider } from '@/lib/llm/providers';
 import {
   Badge,
   Button,
@@ -241,6 +242,21 @@ export function ProfilePage() {
               </option>
             ))}
           </Select>
+        </Field>
+
+        <Field
+          label="Asistente de IA"
+          hint="Se usa por defecto al analizar sesiones, rutinas y progreso. El prompt se abre en tu cuenta del asistente."
+        >
+          <Segmented
+            value={resolveLlmProvider(settings.llmProvider)}
+            onChange={(value) => void updateSettings({ llmProvider: value })}
+            ariaLabel="Asistente de IA"
+            options={LLM_PROVIDERS.map((id) => ({
+              value: id,
+              label: LLM_PROVIDER_INFO[id].label,
+            }))}
+          />
         </Field>
 
         <Field label="La semana empieza el">

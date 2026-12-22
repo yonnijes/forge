@@ -44,6 +44,7 @@ export type E1rmFormula = 'epley' | 'brzycki';
 export type Units = 'kg' | 'lb';
 export type ThemeMode = 'light' | 'dark' | 'auto';
 export type TrainingGoal = 'strength' | 'hypertrophy' | 'endurance' | 'skill' | 'mixed';
+export type LlmProvider = 'chatgpt' | 'claude' | 'gemini';
 export type RecordType =
   | 'max_weight'
   | 'max_reps'
@@ -240,6 +241,7 @@ export interface Settings {
   backupReminderDays: number;
   streakThresholdPct: number;
   useRirForE1rm: boolean;
+  llmProvider?: LlmProvider;
   seedVersion?: number;
 }
 

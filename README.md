@@ -87,6 +87,8 @@ Reglas de diseño:
 
 Forge no incluye cuentas, analítica, publicidad ni CDN en tiempo de ejecución. Las fuentes y dependencias se empaquetan en el build. El archivo de Apple Health se procesa en un worker local y no se sube a ningún servidor.
 
+Los análisis con IA son opcionales: el prompt se arma en el dispositivo y solo sale si abres el link o lo copias. Al abrirlo, los datos incluidos (entrenamiento y, si existen, datos personales) se envían al asistente elegido: ChatGPT, Claude o Gemini (en Gemini el prompt se copia porque no acepta texto por URL). El asistente se configura en **Perfil → Preferencias**.
+
 ## Limitaciones conocidas
 
 - Safari puede borrar el almacenamiento de una pestaña no instalada. Instala la PWA y solicita persistencia desde **Perfil → Almacenamiento**.

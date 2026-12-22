@@ -7,15 +7,20 @@ import {
   Dumbbell,
   HeartPulse,
   Pencil,
+  Sparkles,
   StickyNote,
   Trash2,
   Trophy,
 } from 'lucide-react';
 import { deleteSession, getSessionBundle } from '@/data/repositories/sessions';
 import { sessionSummary } from '@/data/repositories/stats';
+import { listBodyMetrics } from '@/data/repositories/bodyMetrics';
 import { getMesocycle } from '@/data/repositories/mesocycles';
 import { useSettings } from '@/app/SettingsProvider';
+import { AnalyzeWithAiSheet } from '@/components/AnalyzeWithAiSheet';
 import { ConfirmDialog } from '@/components/Sheet';
+import { buildSessionDigest, personalContextFrom } from '@/lib/llm/digests';
+import { buildSessionPrompt } from '@/lib/llm/prompts';
 import { useToast } from '@/components/Toast';
 import {
   Badge,
@@ -42,14 +47,19 @@ export function SessionDetailPage() {
   const { settings } = useSettings();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [analysisPrompt, setAnalysisPrompt] = useState<string | null>(null);
 
   const data = useLiveQuery(async () => {
-    const [bundle, summary] = await Promise.all([getSessionBundle(id), sessionSummary(id)]);
+    const [bundle, summary, bodyMetrics] = await Promise.all([
+      getSessionBundle(id),
+      sessionSummary(id),
+      listBodyMetrics(),
+    ]);
     if (!bundle) return null;
     const mesocycle = bundle.session.mesocycleId
       ? await getMesocycle(bundle.session.mesocycleId)
       : undefined;
-    return { bundle, summary, mesocycle };
+    return { bundle, summary, mesocycle, bodyMetrics };
   }, [id]);
 
   if (!data) {
@@ -60,7 +70,7 @@ export function SessionDetailPage() {
     );
   }
 
-  const { bundle, summary, mesocycle } = data;
+  const { bundle, summary, mesocycle, bodyMetrics } = data;
   const { session } = bundle;
   const week =
     mesocycle && session.weekIndex != null ? mesocycle.weeks[session.weekIndex] : undefined;
@@ -86,6 +96,36 @@ export function SessionDetailPage() {
   }))
     .filter((row) => row.value > 0)
     .sort((a, b) => b.value - a.value);
+
+  const openAnalysis = () => {
+    const digest = buildSessionDigest({
+      session,
+      mesocycleWeek: mesocycle && week ? { week, totalWeeks: mesocycle.weeks.length } : undefined,
+      exercises: bundle.exercises
+        .slice()
+        .sort((a, b) => a.order - b.order)
+        .map((exercise) => ({
+          name: exercise.exerciseSnapshot.name,
+          trackingType: exercise.exerciseSnapshot.trackingType,
+          primaryMuscles: exercise.exerciseSnapshot.primaryMuscles,
+          secondaryMuscles: exercise.exerciseSnapshot.secondaryMuscles,
+          planned: exercise.planned,
+          notes: exercise.notes,
+          sets: bundle.sets
+            .filter((set) => set.sessionId === session.id && set.sessionExerciseId === exercise.id)
+            .sort((a, b) => a.order - b.order),
+        })),
+      summary: { volumeKg: summary.volumeKg, sets: summary.sets, reps: summary.reps },
+      muscleTotals,
+      records: summary.records.map(({ exerciseName, type, value }) => ({
+        exerciseName,
+        type,
+        value,
+      })),
+      personal: personalContextFrom(settings, bodyMetrics),
+    });
+    setAnalysisPrompt(buildSessionPrompt(digest));
+  };
 
   const remove = async () => {
     setBusy(true);
@@ -153,6 +193,11 @@ export function SessionDetailPage() {
         <Stat label="Volumen" value={formatVolume(summary.volumeKg, settings.units)} hint="kg × reps" />
         <Stat label="Series" value={summary.sets} hint={`${summary.reps} reps`} />
       </div>
+
+      <Button variant="secondary" className="mt-3 w-full" onClick={openAnalysis}>
+        <Sparkles className="h-4 w-4 text-accent" />
+        Analizar sesión con IA
+      </Button>
 
       {muscleRows.length > 0 && (
         <Card className="mt-3">
@@ -324,6 +369,13 @@ export function SessionDetailPage() {
         <Clock className="ml-2 h-3 w-3" />
         {formatDurationHuman(session.durationSeconds ?? 0)}
       </p>
+
+      <AnalyzeWithAiSheet
+        open={analysisPrompt != null}
+        onClose={() => setAnalysisPrompt(null)}
+        title="Analizar sesión con IA"
+        prompt={analysisPrompt ?? ''}
+      />
 
       <ConfirmDialog
         open={confirmDelete}

@@ -104,6 +104,7 @@ export const DEFAULT_SETTINGS: Settings = {
   backupReminderDays: 14,
   streakThresholdPct: 80,
   useRirForE1rm: true,
+  llmProvider: 'chatgpt',
 };
 
 export function defaultSettings(): Settings {

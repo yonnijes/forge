@@ -16,6 +16,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import {
+  bodyMetricSeries,
   muscleSetsForRange,
   recentRecords,
   weeklyAggregates,
@@ -39,8 +40,12 @@ import {
 } from '@/domain/dates';
 import { formatNumber, formatVolume } from '@/domain/units';
 import { useSettings } from '@/app/SettingsProvider';
+import { AnalyzeWithAiSheet } from '@/components/AnalyzeWithAiSheet';
+import { buildProgressDigest, personalContextFrom } from '@/lib/llm/digests';
+import { buildProgressPrompt } from '@/lib/llm/prompts';
 import {
   Badge,
+  Button,
   Card,
   Chip,
   EmptyState,
@@ -69,6 +74,7 @@ const RANGE_LABELS: Record<RangeKey, string> = {
 export function ProgressPage() {
   const { settings } = useSettings();
   const [range, setRange] = useState<RangeKey>('12w');
+  const [analysisPrompt, setAnalysisPrompt] = useState<string | null>(null);
 
   const data = useLiveQuery(async () => {
     const currentSettings = await getSettings();
@@ -92,12 +98,13 @@ export function ProgressPage() {
     }));
     const from = weeks[0]?.start ?? localISODate(start);
     const to = weeks[weeks.length - 1]?.end ?? localISODate(today);
-    const [aggregates, mesocycle, routines, muscles, records] = await Promise.all([
+    const [aggregates, mesocycle, routines, muscles, records, bodyMetrics] = await Promise.all([
       weeklyAggregates(weeks),
       getActiveMesocycle(),
       listRoutines(),
       muscleSetsForRange(from, to, currentSettings),
       recentRecords(180, 8),
+      bodyMetricSeries(),
     ]);
     const completions = await weeklyCompletions(weeks, routines, currentSettings.weekStartsOn);
     const thisWeek = weekRange(today, currentSettings.weekStartsOn);
@@ -113,6 +120,7 @@ export function ProgressPage() {
       routines,
       muscles,
       records,
+      bodyMetrics,
       thisWeek,
       thisWeekAggregate,
       previousWeekAggregate,
@@ -189,6 +197,52 @@ export function ProgressPage() {
     .sort((a, b) => b.value - a.value)
     .slice(0, 5);
 
+  const openAnalysis = () => {
+    const weekList = aggregates.map((aggregate) => {
+      const completion = data.completions.find((entry) => entry.weekStart === aggregate.start);
+      const weekStart = new Date(`${aggregate.start}T12:00:00`);
+      const weekOfMesocycle = mesocycle ? mesocycleWeekIndex(mesocycle, weekStart) : null;
+      const mesoWeek = weekOfMesocycle != null ? mesocycle?.weeks[weekOfMesocycle] : undefined;
+      return {
+        start: aggregate.start,
+        sessions: aggregate.sessions,
+        planned: completion?.planned,
+        volumeKg: aggregate.volumeKg,
+        sets: aggregate.sets,
+        durationSeconds: aggregate.durationSeconds,
+        deload: mesoWeek ? isDeloadWeek(mesoWeek) : false,
+      };
+    });
+    const digest = buildProgressDigest({
+      rangeLabel: RANGE_LABELS[range],
+      from: data.weeks[0]?.start ?? '',
+      to: data.weeks[data.weeks.length - 1]?.end ?? '',
+      weeks: weekList,
+      totals,
+      adherencePct,
+      streakWeeks: streak,
+      muscleTotals: muscles.totals,
+      volumeTargets: mesocycle?.volumeTargets,
+      records: records.map((record) => ({
+        exerciseName: record.exerciseName,
+        type: record.type,
+        value: record.value,
+        achievedAt: record.achievedAt,
+      })),
+      mesocycle: mesocycle
+        ? {
+            name: mesocycle.name,
+            weekIndex: currentWeek?.index ?? null,
+            totalWeeks: mesocycle.weeks.length,
+            weekType: currentWeek?.type,
+          }
+        : undefined,
+      bodyMetrics: data.bodyMetrics,
+      personal: personalContextFrom(data.settings),
+    });
+    setAnalysisPrompt(buildProgressPrompt(digest));
+  };
+
   return (
     <div>
       <PageHeader large title="Progreso" subtitle={progressSubtitle} />
@@ -210,6 +264,11 @@ export function ProgressPage() {
           </Chip>
         ))}
       </div>
+
+      <Button variant="secondary" className="mt-2 w-full" onClick={openAnalysis}>
+        <Sparkles className="h-4 w-4 text-accent" />
+        Analizar este rango con IA
+      </Button>
 
       {currentWeek && (
         <Card className="mt-3">
@@ -468,6 +527,13 @@ export function ProgressPage() {
           Volumen muscular
         </Link>
       </div>
+
+      <AnalyzeWithAiSheet
+        open={analysisPrompt != null}
+        onClose={() => setAnalysisPrompt(null)}
+        title="Analizar progreso con IA"
+        prompt={analysisPrompt ?? ''}
+      />
     </div>
   );
 }
